@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dbplot"
+version = "0.1.0"
+description = "Quick loading, n/D/R transforms and 2D maps for QCoDeS .db files (Python port of the Igor plot_scan workflow)"
+requires-python = ">=3.9"
+dependencies = ["numpy", "pandas", "matplotlib", "pyyaml"]
+
+[project.scripts]
+dbplot = "dbplot.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dbplot*"]

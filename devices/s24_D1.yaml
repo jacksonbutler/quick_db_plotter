@@ -1,0 +1,35 @@
+# S24 penta-bi, region D1 — the Igor globals (Ctg, Cbg, noff, doff, Dpolarity) for this device.
+# Units match the Igor code: C/e in m^-2 V^-1, n in m^-2, D in V/m.
+#
+# Ctg/Cbg were recovered with dp.fit_gate_params() from the corners of
+# D1_mWC_base_Rmix_-0p1T_CG40V_261129_TTG0V_nD.db (nominal n = 1 -> 0 x1e12 cm^-2,
+# D = 0.60 -> 0.95 V/nm), i.e. they are the values the sweep was programmed with.
+# Replace them with your calibrated values if those differ.
+Ctg: 4.2785e16        # BLG gate
+Cbg: 1.5211e16        # BG gate
+noff: 0.0
+doff: 0.0
+Dpolarity: 1
+Cttg: null            # for n_bilayer / D_bilayer; fill in if you use the TTG gate
+
+# R = V_x * Vgain / (I_x * Igain).  Igor s24 used R_many(..., Vgain = 1E-3) (x1000 preamp).
+Vgain: 1.0e-3
+Igain: 1.0
+
+round_gates: true     # gate_res() like n_many/D_many ...
+round_above: 2.0      # ... but only where |V| >= 2 V (below that the source meter needs no rounding)
+round_res: 5.0e-4     # 500 uV
+gate_scheme: ""       # "" or "Contacts" (gates.ipf Vtgeff/Vbgeff)
+
+# short name -> QCoDeS column in the .db
+names:
+  Vtg: keithley1_BLG_volt
+  Vbg: keithley2_BG_volt
+  V_x: Vxx1_X
+  V_y: Vxx1_Y
+  I_x: Ix_X
+  I_y: Ix_Y
+  Itg: keithley1_BLG_curr
+  Ibg: keithley2_BG_curr
+  Ittg: keithley3_TTG_curr
+  Icg: keithley4_CG_curr

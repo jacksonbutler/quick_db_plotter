@@ -1,0 +1,15 @@
+name: dbplot
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - matplotlib
+  - pyyaml
+  - jupyterlab
+  - ipykernel
+  - ipympl          # `%matplotlib widget` for zoom/pan in notebooks
+  - pip
+  - pip:
+      - -e .        # installs the `dbplot` package from this repo in editable mode

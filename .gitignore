@@ -1,0 +1,27 @@
+# measurement data never goes to GitHub
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# personal notebooks with real file paths / outputs
+work/
+
+# python / jupyter
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+
+# figures you save while working
+figures/
+*.png
+*.pdf
+
+# OS / editor / local Claude settings
+.DS_Store
+.vscode/
+.idea/
+.claude/settings.local.json
