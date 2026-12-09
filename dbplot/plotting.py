@@ -49,6 +49,42 @@ def _header_rows(p):
     return n
 
 
+_MAX_FIG_WIDTH = [9.0]   # inches; ~900 px with the interactive backend, fits a notebook cell
+
+
+def set_fig_width(inches: float):
+    """Max total width (inches) of figures made by panels(); ~100 px per inch in a notebook.
+
+    The interactive (%matplotlib widget) figures don't shrink or scroll, so anything wider
+    than the output cell gets cut off. Raise this for a wide window, lower it for a narrow one.
+    """
+    _MAX_FIG_WIDTH[0] = float(inches)
+
+
+def panels(n: int = 1, ncols: int | None = None, panel=(4.4, 3.6), max_width=None):
+    """A figure with n map panels that fits the notebook width.
+
+    Panels go side by side until the row would be wider than max_width (default from
+    set_fig_width, 9 in), then wrap onto more rows. Returns (fig, list_of_axes).
+
+        fig, axs = dp.panels(3)          # instead of plt.subplots(1, 3, figsize=(16, 4.5))
+    """
+    import math
+    max_width = max_width or _MAX_FIG_WIDTH[0]
+    pw, ph = panel
+    if ncols is None:
+        ncols = max(1, min(n, int(max_width // pw)))
+    nrows = math.ceil(n / ncols)
+    width = min(max_width, ncols * pw)
+    height = nrows * ph * width / (ncols * pw)       # shrink panels evenly if capped
+    fig, axs = plt.subplots(nrows, ncols, figsize=(width, height), constrained_layout=True,
+                            squeeze=False)
+    axs = list(axs.ravel())
+    for ax in axs[n:]:
+        ax.remove()
+    return fig, axs[:n]
+
+
 def _scale_for(name, given):
     if given is not None:
         return given
@@ -222,7 +258,7 @@ def plot_runs(scan, x: str, y: str, *, runs=None, color_by="run_id", cmap="virid
 
 def plot_bilayer(scan, xpnts=None, ypnts=None, xstart=None, xstop=None, ystart=None,
                  ystop=None, *, where=None, cmap="RdBu_r", x="n", y="D",
-                 figsize=(16, 4.5), plot_kw=None):
+                 ncols=None, plot_kw=None):
     """Vttg, nbilayer and Dbilayer binned on the (n, D) grid, side by side.
 
     Same as the s24 plot_scanN block:
@@ -239,7 +275,7 @@ def plot_bilayer(scan, xpnts=None, ypnts=None, xstart=None, xstop=None, ystart=N
     xpnts, ypnts = xpnts or sx, ypnts or sy
     plot_kw = plot_kw or {}
 
-    fig, axs = plt.subplots(1, 3, figsize=figsize, constrained_layout=True)
+    fig, axs = panels(3, ncols=ncols)
     maps = {}
     for ax, z in zip(axs, ["Vttg", "nbilayer", "Dbilayer"]):
         m = bin_scan(scan, x, y, z, xpnts, ypnts, xstart, xstop, ystart, ystop, where=where)

@@ -16,6 +16,7 @@ from .transforms import (Device, gate_res, Vtgeff, Vbgeff, n_from_gates, D_from_
                          fit_gate_params, symmetrize)
 from .binning import Map, bin_image, bin_scan, bin_average_1D, suggest_pnts
 from .plotting import (imageplot, imagescale, plot, plot_runs, scatter_image, plot_bilayer,
+                       panels, set_fig_width,
                        load_igor_colortable)
 from .workflow import plot_scan
 
