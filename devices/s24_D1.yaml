@@ -5,12 +5,20 @@
 # D1_mWC_base_Rmix_-0p1T_CG40V_261129_TTG0V_nD.db (nominal n = 1 -> 0 x1e12 cm^-2,
 # D = 0.60 -> 0.95 V/nm), i.e. they are the values the sweep was programmed with.
 # Replace them with your calibrated values if those differ.
-Ctg: 4.2785e16        # BLG gate
-Cbg: 1.5211e16        # BG gate
+#
+# Any number below can also be a formula using ec, e0, h, pi or any number defined above it,
+# e.g.  Cttg: 3.4*e0/(30e-9*ec)   (eps_r * e0 / (thickness * ec))
+
+# physical constants (same as initialize.ipf); used in the D formulas and usable in formulas below
+ec: 1.602e-19         # electron charge (C)
+e0: 8.854e-12         # vacuum permittivity (F/m)
+
+Ctg: 4*e0/(5.17*1E-9 *ec)       # BLG gate
+Cbg: 4*e0/(14.54*1E-9 *ec)       # BG gate
 noff: 0.0
 doff: 0.0
 Dpolarity: 1
-Cttg: null            # for n_bilayer / D_bilayer; fill in if you use the TTG gate
+Cttg:  4*e0/(21.8*1E-9 *ec)           # TTG capacitance (C/e, m^-2 V^-1) for n_bilayer / D_bilayer — FILL IN
 
 # R = V_x * Vgain / (I_x * Igain).  Igor s24 used R_many(..., Vgain = 1E-3) (x1000 preamp).
 Vgain: 1.0e-3
@@ -25,6 +33,7 @@ gate_scheme: ""       # "" or "Contacts" (gates.ipf Vtgeff/Vbgeff)
 names:
   Vtg: keithley1_BLG_volt
   Vbg: keithley2_BG_volt
+  Vttg: keithley3_TTG_volt
   V_x: Vxx1_X
   V_y: Vxx1_Y
   I_x: Ix_X

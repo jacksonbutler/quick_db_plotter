@@ -9,13 +9,42 @@ s24/n_d_bilayer.ipf and s24/symmetrization.ipf. Units match the Igor code:
 """
 from __future__ import annotations
 
+import ast
+import operator
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 import numpy as np
 import yaml
 
-from .constants import ec, e0
+from .constants import ec as _ec, e0 as _e0, h as _h
+
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+        ast.Div: operator.truediv, ast.Pow: operator.pow, ast.USub: operator.neg,
+        ast.UAdd: operator.pos}
+
+
+def _eval_number(value, env: dict) -> float:
+    """A number, or an arithmetic formula string using names in env (no other code is run)."""
+    if isinstance(value, (int, float)):
+        return float(value)
+
+    def ev(node):
+        if isinstance(node, ast.Expression):
+            return ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.Name):
+            if node.id not in env:
+                raise NameError(f"unknown name '{node.id}' (available: {sorted(env)})")
+            return float(env[node.id])
+        if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
+            return _OPS[type(node.op)](ev(node.left), ev(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
+            return _OPS[type(node.op)](ev(node.operand))
+        raise ValueError("only numbers, + - * / **, parentheses and names are allowed")
+
+    return ev(ast.parse(str(value).strip(), mode="eval"))
 
 
 def gate_res(gate, res: float = 5e-4, threshold: float = 2.0):
@@ -46,13 +75,19 @@ class Device:
     Fill these in once per device in a YAML file under devices/ and load with
     Device.from_yaml(...). `names` maps short names (Vtg, Vbg, V_x, I_x, ...) to the
     QCoDeS column names in the .db.
+
+    Numeric fields in the YAML can be plain numbers or short formulas using ec, e0, h, pi
+    and any numeric field defined above them, e.g.  Cttg: 3.4*e0/(30e-9*ec)
     """
+    ec: float = _ec    # electron charge (C), used in the D formulas
+    e0: float = _e0    # vacuum permittivity (F/m), used in the D formulas
     Ctg: float = np.nan
     Cbg: float = np.nan
     noff: float = 0.0
     doff: float = 0.0
     Dpolarity: float = 1.0
     Cttg: float = np.nan
+    Vttg: float | None = None  # fixed TTG voltage when it isn't a measured column
     Vgain: float = 1.0     # R_many(..., Vgain=...)
     Igain: float = 1.0
     round_gates: bool = True   # gate_res() like n_many/D_many, applied only where |V| >= round_above
@@ -66,12 +101,47 @@ class Device:
     def from_yaml(cls, path) -> "Device":
         with open(Path(path).expanduser()) as f:
             d = yaml.safe_load(f) or {}
-        known = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
-        for k in ("Ctg", "Cbg", "noff", "doff", "Dpolarity", "Cttg", "Vgain", "Igain",
-                  "round_above", "round_res"):
-            if k in known and known[k] is not None:
-                known[k] = float(known[k])
+        unknown = [k for k in d if k not in cls.__dataclass_fields__]
+        if unknown:
+            raise KeyError(f"{path}: unknown keys {unknown}")
+        numeric = ("ec", "e0", "Ctg", "Cbg", "noff", "doff", "Dpolarity", "Cttg", "Vttg",
+                   "Vgain", "Igain", "round_above", "round_res")
+        # names usable inside formulas; ec/e0 from the file override the defaults
+        env = {"ec": _ec, "e0": _e0, "h": _h, "pi": np.pi}
+        known = {}
+        for k, v in d.items():               # file order, so later fields can use earlier ones
+            if k in numeric and v is not None:
+                try:
+                    v = _eval_number(v, env)
+                except Exception as err:
+                    raise ValueError(f"{path}: can't evaluate {k}: {v!r} ({err})") from None
+                env[k] = v
+            known[k] = v
         return cls(**known)
+
+    def summary(self) -> str:
+        """The values in use (formulas already evaluated), with handy unit conversions."""
+        def c(v):
+            if v is None or (isinstance(v, float) and np.isnan(v)):
+                return "not set"
+            return f"{v:.5g} m^-2 V^-1  (= {v * 1e-16:.5g} x1e12 cm^-2/V)"
+        lines = [
+            f"Ctg       = {c(self.Ctg)}",
+            f"Cbg       = {c(self.Cbg)}",
+            f"Cttg      = {c(self.Cttg)}",
+            f"noff      = {self.noff:.5g} m^-2",
+            f"doff      = {self.doff:.5g} V/m",
+            f"Dpolarity = {self.Dpolarity:g}",
+            f"Vttg      = {'from data / file name' if self.Vttg is None else f'{self.Vttg:g} V'}",
+            f"ec        = {self.ec:.5g} C",
+            f"e0        = {self.e0:.5g} F/m",
+            f"Vgain     = {self.Vgain:g},  Igain = {self.Igain:g}",
+            f"rounding  = {'on' if self.round_gates else 'off'} (|V| >= {self.round_above:g} V, {self.round_res * 1e6:g} uV)",
+        ]
+        return "\n".join(lines)
+
+    def __str__(self):
+        return self.summary()
 
     def to_yaml(self, path):
         with open(path, "w") as f:
@@ -113,7 +183,7 @@ def D_from_gates(Vtg, Vbg, dev: Device, round_gates=None):
     """
     vt, vb = _effective_gates(Vtg, Vbg, dev, round_gates)
     doff = 0.0 if np.isnan(dev.doff) else dev.doff
-    return dev.Dpolarity * ec * (dev.Ctg * vt - dev.Cbg * vb) / (2 * e0) - doff
+    return dev.Dpolarity * dev.ec * (dev.Ctg * vt - dev.Cbg * vb) / (2 * dev.e0) - doff
 
 
 def gates_from_nD(n, D, dev: Device):
@@ -121,7 +191,7 @@ def gates_from_nD(n, D, dev: Device):
     noff = 0.0 if np.isnan(dev.noff) else dev.noff
     doff = 0.0 if np.isnan(dev.doff) else dev.doff
     a = np.asarray(n) + noff                                         # Ctg Vt + Cbg Vb
-    b = (np.asarray(D) + doff) * 2 * e0 / (ec * dev.Dpolarity)       # Ctg Vt - Cbg Vb
+    b = (np.asarray(D) + doff) * 2 * dev.e0 / (dev.ec * dev.Dpolarity)   # Ctg Vt - Cbg Vb
     return (a + b) / (2 * dev.Ctg), (a - b) / (2 * dev.Cbg)
 
 
@@ -134,7 +204,40 @@ def n_bilayer(Vtg, Vttg, dev: Device):
 def D_bilayer(Vtg, Vttg, dev: Device):
     """s24/n_d_bilayer.ipf: D = ec*(Cttg*(Vttg - Vtg) + Ctg*Vtg)/(2*e0)"""
     Vtg, Vttg = np.asarray(Vtg), np.asarray(Vttg)
-    return ec * (dev.Cttg * (Vttg - Vtg) + dev.Ctg * Vtg) / (2 * e0)
+    return dev.ec * (dev.Cttg * (Vttg - Vtg) + dev.Ctg * Vtg) / (2 * dev.e0)
+
+
+def vttg_from_filename(path):
+    """Fixed TTG voltage from a file name like '..._TTG0V_...' or '..._TTG-1p5V_...' (None if absent)."""
+    import re
+    m = re.search(r"TTG(-?\d+(?:p\d+)?)V", Path(str(path)).name)
+    return float(m.group(1).replace("p", ".")) if m else None
+
+
+def add_bilayer(scan, dev: Device, Vtg: str = "Vtg", Vttg: str = "Vttg", Vttg_value=None):
+    """Add Vttg, nbilayer [m^-2] and Dbilayer [V/m] columns (s24 plot_scanN:
+    nbilayer_scan = n_bilayer(Vtg_scan, Vttg_scan), Dbilayer_scan = D_bilayer(...)).
+
+    Where the TTG voltage comes from, in order:
+      1. Vttg_value, if given
+      2. the measured column `Vttg` (map it in the device YAML `names:`)
+      3. dev.Vttg from the YAML
+      4. 'TTG<V>V' in the .db file name (e.g. TTG0V -> 0 V)
+    """
+    if dev.Cttg is None or np.isnan(dev.Cttg):
+        raise ValueError("Cttg is not set: put the TTG capacitance (C/e, m^-2 V^-1) in the "
+                         "device YAML as `Cttg:` or pass dev.replace(Cttg=...).")
+    if Vttg_value is not None:
+        scan[Vttg] = float(Vttg_value)
+    elif Vttg not in scan.columns:
+        val = dev.Vttg if dev.Vttg is not None else vttg_from_filename(scan.attrs.get("db", ""))
+        if val is None:
+            raise ValueError("No TTG voltage: map a measured column to 'Vttg' in names:, set "
+                             "`Vttg:` in the device YAML, or pass Vttg_value=...")
+        scan[Vttg] = float(val)
+    scan["nbilayer"] = n_bilayer(scan[Vtg], scan[Vttg], dev)
+    scan["Dbilayer"] = D_bilayer(scan[Vtg], scan[Vttg], dev)
+    return scan
 
 
 def resistance(V, I, Vgain: float = 1.0, Igain: float = 1.0):
@@ -169,7 +272,7 @@ def fit_gate_params(Vtg, Vbg, n, D):
     of an n-D map whose nominal n/D range is in the run name. Least squares, Dpolarity=+1.
     """
     Vtg, Vbg, n, D = map(lambda a: np.asarray(a, float), (Vtg, Vbg, n, D))
-    k = ec / (2 * e0)
+    k = _ec / (2 * _e0)
     # n = Ctg Vt + Cbg Vb - noff ;  D/k = Ctg Vt - Cbg Vb - doff/k
     A = np.zeros((2 * len(n), 4))
     y = np.concatenate([n, D / k])

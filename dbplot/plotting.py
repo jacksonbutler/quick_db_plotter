@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -101,7 +102,51 @@ def imageplot(m: Map, xlabel=None, ylabel=None, zlabel=None, *, cmap="RdBu_r",
     if colorbar:
         cb = ax.figure.colorbar(im, ax=ax)
         cb.set_label(zlabel if zlabel is not None else m.zname)
+    _add_cursor_readout(ax, im, x, y, z,
+                        _plain(_label_for(m.xname, xlabel)), _plain(_label_for(m.yname, ylabel)),
+                        _plain(zlabel if zlabel is not None else m.zname))
     return ax
+
+
+def _plain(label) -> str:
+    """Matplotlib mathtext label -> plain text for the status bar, e.g. '$R_{xx}$ (k$\\Omega$)' -> 'R_xx (kΩ)'."""
+    s = str(label or "")
+    sup = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+    s = re.sub(r"\^\{?(-?\d+)\}?", lambda mt: mt.group(1).translate(sup), s)   # 10^{12} -> 10¹²
+    s = re.sub(r"_\{([^}]*)\}", r"_\1", s)                                     # R_{xx} -> R_xx
+    for a, b in [(r"\Omega", "Ω"), (r"\partial", "∂"), (r"\mu", "μ"), (r"\nu", "ν"),
+                 (r"\mathrm", ""), ("$", ""), ("{", ""), ("}", ""), ("^", ""), ("\\", "")]:
+        s = s.replace(a, b)
+    return s
+
+
+def _split_unit(label):
+    """'n (1e12 cm-2)' -> ('n', '1e12 cm-2'); 'R' -> ('R', '')."""
+    if label.endswith(")") and " (" in label:
+        name, unit = label.rsplit(" (", 1)
+        return name, unit[:-1]
+    return label, ""
+
+
+def _add_cursor_readout(ax, im, x, y, z, xlabel, ylabel, zlabel):
+    """Hovering shows 'x = ..  y = ..  z = ..' (plotted units) for the bin under the cursor.
+
+    Needs an interactive backend: `%matplotlib widget` in a notebook, or a normal plot window.
+    """
+    (xn, xu), (yn, yu), (zn, zu) = _split_unit(xlabel), _split_unit(ylabel), _split_unit(zlabel)
+
+    def nearest(c, v):
+        return int(np.argmin(np.abs(c - v)))
+
+    def fmt(xd, yd):
+        i, j = nearest(x, xd), nearest(y, yd)
+        val = z[i, j]
+        val_s = "empty bin" if not np.isfinite(val) else f"{val:.5g} {zu}".strip()
+        return f"{xn} = {xd:.4g} {xu}   {yn} = {yd:.4g} {yu}   {zn} = {val_s}"
+
+    ax.format_coord = fmt
+    im.get_cursor_data = lambda event: None      # don't append matplotlib's own [value]
+    ax._dbplot_readout = fmt                     # handy for testing: ax._dbplot_readout(x, y)
 
 
 def imagescale(ax, vmin, vmax, log=None):
@@ -173,6 +218,41 @@ def plot_runs(scan, x: str, y: str, *, runs=None, color_by="run_id", cmap="virid
         sm = plt.cm.ScalarMappable(norm=norm, cmap=cm)
         ax.figure.colorbar(sm, ax=ax, label=color_by)
     return ax
+
+
+def plot_bilayer(scan, xpnts=None, ypnts=None, xstart=None, xstop=None, ystart=None,
+                 ystop=None, *, where=None, cmap="RdBu_r", x="n", y="D",
+                 figsize=(16, 4.5), plot_kw=None):
+    """Vttg, nbilayer and Dbilayer binned on the (n, D) grid, side by side.
+
+    Same as the s24 plot_scanN block:
+        bin_image(n_scan, D_scan, nbilayer_scan, nbilayer_scan_map, ...)
+        imagePlot(nbilayer_scan_map, nlabel, Dlabel, nbilayerlabel, color=rdblucolortab, ...)
+    Run dp.add_bilayer(scan, dev) first. plot_kw: {column: dict(vmin=..., vmax=..., ...)}.
+    Returns (fig, axs, maps) with maps = {"Vttg": Map, "nbilayer": Map, "Dbilayer": Map}.
+    """
+    from .binning import bin_scan, suggest_pnts
+    missing = {"Vttg", "nbilayer", "Dbilayer"} - set(scan.columns)
+    if missing:
+        raise KeyError(f"{sorted(missing)} not in scan: run dp.add_bilayer(scan, dev) first")
+    sx, sy = suggest_pnts(scan, where)
+    xpnts, ypnts = xpnts or sx, ypnts or sy
+    plot_kw = plot_kw or {}
+
+    fig, axs = plt.subplots(1, 3, figsize=figsize, constrained_layout=True)
+    maps = {}
+    for ax, z in zip(axs, ["Vttg", "nbilayer", "Dbilayer"]):
+        m = bin_scan(scan, x, y, z, xpnts, ypnts, xstart, xstop, ystart, ystop, where=where)
+        m.name = f"{z}_map"
+        kw = dict(cmap=cmap, zscale=DEFAULT_SCALES.get(z, 1.0), zlabel=DEFAULT_LABELS.get(z, z))
+        if np.nanmax(m.z) == np.nanmin(m.z):       # constant (e.g. TTG held fixed)
+            v = np.nanmax(m.z) * kw["zscale"]
+            kw.update(vmin=v - 1, vmax=v + 1)
+            m.name += f"  (constant {v:g})"
+        kw.update(plot_kw.get(z, {}))
+        imageplot(m, ax=ax, **kw)
+        maps[z] = m
+    return fig, axs, maps
 
 
 def scatter_image(scan, x: str, y: str, z: str, *, cmap="RdBu_r", vmin=None, vmax=None,

@@ -13,18 +13,39 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import warnings
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 import pandas as pd
 
 
+_IMMUTABLE_WARNED: set = set()
+
+
 def _connect(db) -> sqlite3.Connection:
+    """Open a .db read-only (we never modify a measurement file).
+
+    If the file's -wal log doesn't match the main file (this happens when Dropbox syncs them
+    separately), SQLite reports a 'malformed database schema'. Then we reopen with
+    immutable=1, which reads only the main .db and ignores the -wal/-shm files.
+    """
     path = Path(db).expanduser()
     if not path.exists():
         raise FileNotFoundError(path)
-    # read-only so we can never modify a measurement file
-    return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    uri = f"file:{quote(str(path))}?mode=ro"
+    con = sqlite3.connect(uri, uri=True)
+    try:
+        con.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        return con
+    except sqlite3.DatabaseError as err:
+        con.close()
+        if str(path) not in _IMMUTABLE_WARNED:
+            _IMMUTABLE_WARNED.add(str(path))
+            warnings.warn(f"{path.name}: {err}. Its -wal file doesn't match the main file "
+                          "(often a Dropbox sync issue); reading the main .db only.", stacklevel=3)
+        return sqlite3.connect(uri + "&immutable=1", uri=True)
 
 
 def _parse_keyvals(text: str | None) -> dict:
@@ -113,6 +134,7 @@ def load_run(db, run_id: int, names: dict | None = None) -> pd.DataFrame:
     point order, so trace/retrace sweeps stay intact.
 
     names: optional {short_name: qcodes_name} to rename columns, e.g. {"Vtg": "keithley1_BLG_volt"}.
+           Names whose column isn't in this file are skipped with a warning.
     """
     info = run_info(db, run_id)
     with _connect(db) as con:
@@ -141,10 +163,12 @@ def load_run(db, run_id: int, names: dict | None = None) -> pd.DataFrame:
             df[c] = col
 
     if names:
-        missing = [v for v in names.values() if v not in df.columns]
+        # a device file can map columns that only some measurements record (e.g. Vttg):
+        # skip the ones this file doesn't have instead of failing
+        missing = {k: v for k, v in names.items() if v not in df.columns}
         if missing:
-            raise KeyError(f"run {run_id}: columns {missing} not found. Available: {list(df.columns)}")
-        df = df.rename(columns={v: k for k, v in names.items()})
+            warnings.warn(f"not in this file, skipped: {missing}", stacklevel=2)
+        df = df.rename(columns={v: k for k, v in names.items() if k not in missing})
 
     df.insert(0, "point", np.arange(len(df)))
     df.insert(0, "run_id", int(run_id))
@@ -183,7 +207,11 @@ def conc(db, start: int | None = None, stop: int | None = None, names: dict | No
     elif type == 2:
         runs = [r for r in runs if r % 2 == 0]
 
-    frames = [load_run(db, r, names=names) for r in runs]
+    with warnings.catch_warnings(record=True) as caught:   # report each warning once, not per run
+        warnings.simplefilter("always")
+        frames = [load_run(db, r, names=names) for r in runs]
+    for msg in dict.fromkeys(str(w.message) for w in caught):
+        warnings.warn(msg, stacklevel=2)
     scan = pd.concat(frames, ignore_index=True)
 
     setpoints = frames[0].attrs.get("setpoints", [])

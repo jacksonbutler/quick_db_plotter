@@ -20,7 +20,11 @@ RxyohmLabel = r"$R_{xy}$ ($\Omega$)"
 Rxxhe2Label = r"$R_{xx}$ ($h/e^2$)"
 Rxyhe2Label = r"$R_{xy}$ ($h/e^2$)"
 vmoireLabel = r"$\nu_\mathrm{moir\'e}$"
+nbilayerLabel = r"$n_\mathrm{bilayer}$ ($10^{12}$ cm$^{-2}$)"
+DbilayerLabel = r"$D_\mathrm{bilayer}$ (V/nm)"
+VttgLabel = r"$V_\mathrm{TTG}$ (V)"
 
-# default axis scaling used by the plotting helpers, keyed by column name
-DEFAULT_SCALES = {"n": 1e-16, "D": 1e-9}
-DEFAULT_LABELS = {"n": nlabel, "D": Dlabel}
+# default axis/color scaling used by the plotting helpers, keyed by column name
+DEFAULT_SCALES = {"n": 1e-16, "D": 1e-9, "nbilayer": 1e-16, "Dbilayer": 1e-9}
+DEFAULT_LABELS = {"n": nlabel, "D": Dlabel, "nbilayer": nbilayerLabel,
+                  "Dbilayer": DbilayerLabel, "Vttg": VttgLabel}

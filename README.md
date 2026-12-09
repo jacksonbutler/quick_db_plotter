@@ -81,7 +81,8 @@ The first command lists the runs. The second bins R on an n–D map.
 | `R_many(..., Vgain=1E-3)`                             | `dp.add_R(scan, "V_x", "I_x", dev)` (gain from YAML)    |
 | `gate_res()` (round.ipf)                              | `dp.gate_res(V)`: rounds only where \|V\| ≥ 2 V         |
 | `Vtgeff / Vbgeff` (gates.ipf, "Contacts")             | `gate_scheme: Contacts` in the YAML                     |
-| `n_bilayer / D_bilayer` (s24)                         | `dp.n_bilayer(Vtg, Vttg, dev)`, `dp.D_bilayer(...)`     |
+| `n_bilayer / D_bilayer` (s24)                         | `dp.add_bilayer(scan, dev)` → `Vttg`, `nbilayer`, `Dbilayer` columns |
+| `imagePlot(nbilayer_scan_map, ...)` (s24)             | `dp.plot_bilayer(scan, ...)`: Vttg, nbilayer, Dbilayer maps on (n, D) |
 | `bin_image(x, y, z, map, xpnts, ypnts, ...)`          | `dp.bin_image(...)` / `dp.bin_scan(scan, "n", "D", "R", ...)` |
 | `imageplot(map, nlabel, Dlabel, zlabel, color=...)`   | `dp.imageplot(map, nlabel, Dlabel, zlabel, cmap=...)`   |
 | `imagescale(lo, hi, lgz="True")`                      | `vmin=lo, vmax=hi, log=True` (or `dp.imagescale(ax, ...)`) |
@@ -119,6 +120,9 @@ names:
   V_x: Vxx1_X
   I_x: Ix_X
 ```
+
+For the bilayer plots, set `Cttg` (TTG capacitance, C/e). If the TTG voltage isn't measured,
+`add_bilayer` uses `Vttg:` from the YAML, or else reads it from `TTG<V>V` in the file name (`TTG0V`, `TTG-1p5V`).
 
 Any column you don't map keeps its QCoDeS name (e.g. `scan["keithley3_TTG_curr"]`).
 Any `key=value` in the run's sample/experiment name (e.g. `D1D=0.600`) becomes a `meta_<key>` column.
