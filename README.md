@@ -74,6 +74,18 @@ I_map = dp.bin_scan(scan, "VBiasFull", "n", "IBias", 1001, 10, where="direction 
 dp.imageplot(I_map, zscale=1e9, zlabel=dp.IbiasLabel)
 ```
 
+To show where the IV curves were taken, mark them on any map (like the Igor `*_markings` figures):
+
+```python
+ax = dp.imageplot(I_x_map, zscale=1e9, zlabel="I (nA)", vmin=0, vmax=1)
+dp.mark_iv(ax, scan)                     # one dot per gate setting, same colors as plot_iv
+dp.mark_iv(ax, scan, label=True)         # with file numbers; label="{n:.2f}" for the n value
+```
+
+`mark_iv` uses the axis units of the `imageplot` it draws on, so a map with `xscale=1e-15, yscale=1e-6`
+(n in 10¹¹ cm⁻², D in mV/nm) still gets its dots in the right place. Keep `color_by`/`cmap`/`skip` the same
+as in `plot_iv` so the dots match the curves. Both default to Igor's BlueBlackRed (`dp.BLUEBLACKRED`).
+
 The header names are shortened (`V_{BG}` → `Vbg`, `V_{Bias2}` → `VBias2`, `*B_Z` → `Bz`, `V_{GG}` → `Vgg`; see
 `dp.dat.DAT_NAMES`). Back sweeps are paired with the forward sweep at the same gate voltages. If the pairing
 comes out wrong, pass `hysteresis=10` to `plot_iv` to pair run i with run i+10, the same as Igor's `hysterisis=`.

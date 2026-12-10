@@ -21,8 +21,14 @@ import numpy as np
 import pandas as pd
 from matplotlib import colors as mcolors
 
-from .constants import DEFAULT_LABELS, DEFAULT_SCALES
 from .plotting import _label_for, _scale_for
+
+# Igor's BlueBlackRed trace colors (light blue -> navy -> black -> dark red -> salmon),
+# as in the waterfall and the map markings. Also usable as cmap="blueblackred".
+BLUEBLACKRED = mcolors.LinearSegmentedColormap.from_list(
+    "blueblackred", ["#8080ff", "#00008b", "#000000", "#8b0000", "#ff8080"])
+if "blueblackred" not in plt.colormaps():
+    plt.colormaps.register(BLUEBLACKRED)
 
 
 def add_vbias(scan, v1: str = "VBias", v2: str = "VBias2", name: str = "VBiasFull",
@@ -78,9 +84,35 @@ def _partners(scan, hysteresis, match_on):
     return out
 
 
+_MATCH_ON = ("Vtg", "Vbg", "Vttg", "Vgg", "Bz", "By")
+
+
+def _iv_runs(scan, color_by, skip, runs, hysteresis, cmap, zscale):
+    """Shared by plot_iv and mark_iv so the curve colors and the map markers always match.
+
+    Returns (df, fwd_ids, back_of, zf, norm, cm, partner, color_by).
+    """
+    df = scan if runs is None else scan[scan["run_id"].isin(list(runs))]
+    color_by = color_by or "run_id"
+    if color_by not in df.columns:
+        color_by = "run_id"
+    partner = _partners(df, hysteresis, _MATCH_ON)
+    all_ids = sorted(df["run_id"].unique())
+    fwd_ids = [r for r in all_ids if r not in partner][::max(1, int(skip))]
+    back_of = {}
+    for b, f in partner.items():
+        back_of.setdefault(f, []).append(b)
+    zval = df.groupby("run_id")[color_by].mean()
+    zs = _scale_for(color_by, zscale) if color_by != "run_id" else 1.0
+    zf = np.array([zval[r] for r in fwd_ids], float) * zs
+    zmin, zmax = (np.nanmin(zf), np.nanmax(zf)) if len(zf) else (0, 1)
+    norm = mcolors.Normalize(zmin, zmax if zmax > zmin else zmin + 1)
+    return df, fwd_ids, back_of, zf, norm, plt.get_cmap(cmap), partner, color_by
+
+
 def plot_iv(scan, x: str = "VBiasFull", y: str = "IBias", *, color_by: str | None = "n",
             offset: float = 0.0, skip: int = 1, runs=None, hysteresis: int | None = None,
-            back: bool = True, cmap="coolwarm", xscale=None, yscale=None, xlabel=None,
+            back: bool = True, cmap=BLUEBLACKRED, xscale=None, yscale=None, xlabel=None,
             ylabel=None, zlabel=None, zscale=None, subtract_avg: bool = False, logy=False,
             ax=None, figsize=(5.5, 4.5), lw=1.5, colorbar=True):
     """Waterfall of I–V curves, one line per run, colored by `color_by` (waterfall_plot).
@@ -97,23 +129,9 @@ def plot_iv(scan, x: str = "VBiasFull", y: str = "IBias", *, color_by: str | Non
     logy:   plot |y| on a log axis (useful when the current spans decades).
     Axes default to mV and nA.
     """
-    df = scan if runs is None else scan[scan["run_id"].isin(list(runs))]
-    color_by = color_by or "run_id"
-    if color_by not in df.columns:
-        color_by = "run_id"
-    partner = _partners(df, hysteresis, ("Vtg", "Vbg", "Vttg", "Vgg", "Bz", "By"))
-    all_ids = sorted(df["run_id"].unique())
-    fwd_ids = [r for r in all_ids if r not in partner][::max(1, int(skip))]
-    back_of = {}
-    for b, f in partner.items():
-        back_of.setdefault(f, []).append(b)
-
-    zval = df.groupby("run_id")[color_by].mean()
-    zs = _scale_for(color_by, zscale) if color_by != "run_id" else 1.0
-    zf = np.array([zval[r] for r in fwd_ids], float) * zs
-    zmin, zmax = (np.nanmin(zf), np.nanmax(zf)) if len(zf) else (0, 1)
-    norm = mcolors.Normalize(zmin, zmax if zmax > zmin else zmin + 1)
-    cm = plt.get_cmap(cmap)
+    df, fwd_ids, back_of, zf, norm, cm, partner, color_by = _iv_runs(
+        scan, color_by, skip, runs, hysteresis, cmap, zscale)
+    zmin, zmax = (np.nanmin(zf), np.nanmax(zf)) if len(zf) else (0.0, 0.0)
 
     sx = _scale_for(x, xscale)
     sy = _scale_for(y, yscale)
@@ -145,3 +163,45 @@ def plot_iv(scan, x: str = "VBiasFull", y: str = "IBias", *, color_by: str | Non
         ax.figure.colorbar(sm, ax=ax, label=zlabel or _label_for(color_by, None))
     ax._dbplot_partners = partner               # for checking the pairing
     return ax
+
+
+def mark_iv(ax, scan, x: str = "n", y: str = "D", *, color_by: str | None = "n",
+            skip: int = 1, runs=None, hysteresis: int | None = None, cmap=BLUEBLACKRED,
+            zscale=None, xscale=None, yscale=None, s: float = 70, edgecolor="none",
+            label: bool | str = False, **kw):
+    """Mark where each I–V curve was taken on an existing map (one dot per gate setting).
+
+    Dots get the same colors as plot_iv with the same color_by / cmap / skip, so each dot
+    matches its curve in the waterfall. Back sweeps sit on their forward partner and aren't
+    drawn twice. On an imageplot the axis units are picked up from the plot; otherwise the
+    default scales for x / y are used (n in 1e12 cm^-2, D in V/nm).
+
+    label: True writes the file number next to each dot; a format string like "{n:.2f}"
+           writes the color_by value instead.
+    Returns the PathCollection from ax.scatter.
+
+        ax = dp.imageplot(I_map, ...)
+        dp.mark_iv(ax, iv_scan)            # iv_scan needs n, D: dp.add_nD(iv_scan, dev)
+    """
+    missing = {x, y} - set(scan.columns)
+    if missing:
+        raise KeyError(f"{sorted(missing)} not in the IV scan: run dp.add_nD(scan, dev) first")
+    df, fwd_ids, _, zf, norm, cm, _, color_by = _iv_runs(
+        scan, color_by, skip, runs, hysteresis, cmap, zscale)
+    sx, sy = getattr(ax, "_dbplot_scales", (None, None))
+    sx = _scale_for(x, xscale) if xscale is not None or sx is None else sx
+    sy = _scale_for(y, yscale) if yscale is not None or sy is None else sy
+    pos = df.groupby("run_id")[[x, y]].mean()
+    px = pos.loc[fwd_ids, x].to_numpy() * sx
+    py = pos.loc[fwd_ids, y].to_numpy() * sy
+
+    xlim, ylim = ax.get_xlim(), ax.get_ylim()
+    sc = ax.scatter(px, py, c=[cm(norm(z)) for z in zf], s=s, edgecolors=edgecolor,
+                    zorder=5, clip_on=True, **kw)
+    ax.set_xlim(xlim), ax.set_ylim(ylim)             # don't let the dots rescale the map
+    if label:
+        for rid, xi, yi, z in zip(fwd_ids, px, py, zf):
+            txt = str(rid) if label is True else label.format(**{color_by: z, "run_id": rid})
+            ax.annotate(txt, (xi, yi), xytext=(5, 3), textcoords="offset points",
+                        fontsize=7, color="k", zorder=6)
+    return sc

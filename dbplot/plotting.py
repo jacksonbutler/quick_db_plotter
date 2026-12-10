@@ -129,6 +129,7 @@ def imageplot(m: Map, xlabel=None, ylabel=None, zlabel=None, *, cmap="RdBu_r",
 
     im = ax.pcolormesh(edges(x), edges(y), z.T, cmap=cmap, vmin=vmin, vmax=vmax,
                        norm=norm, shading="flat", **kw)
+    ax._dbplot_scales = (sx, sy)                 # so overlays (mark_iv) use the same units
     ax.set_xlim(min(x[0], x[-1]), max(x[0], x[-1]))
     ax.set_ylim(min(y[0], y[-1]), max(y[0], y[-1]))
     ax.set_xlabel(_label_for(m.xname, xlabel))
