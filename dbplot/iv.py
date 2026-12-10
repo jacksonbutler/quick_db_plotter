@@ -1,0 +1,147 @@
+"""I–V curves: symmetric bias, dI/dV, and the waterfall with hysteresis partners.
+
+Mirrors the Igor IV recipe (s46_d2/plotting.ipf plot_scan20, s94/IV_Scans.ipf):
+
+    Igor                                                    Python
+    VBiasFull_i = VBias_i - VBias2_i   (Vbias_many)         dp.add_vbias(scan)
+    n_many(start, stop); D_many(...)                        dp.add_nD(scan, dev)
+    dIdV = I / dV                                           dp.add_dIdV(scan)
+    waterfall_plot(start, stop, "VBiasFull", "IBias", "n",  dp.plot_iv(scan, color_by="n",
+                   hysterisis=10, offset=30E-9, skip=2)                offset=30e-9, skip=2)
+    bin_image(VBiasFull_scan, n_scan, IBias_scan, ...)      dp.bin_scan(scan, "VBiasFull", "n", "IBias", ...)
+
+Back sweeps are matched to their forward partner automatically (same gate voltages), so
+`hysteresis=` is only needed if that guess is wrong; it then works like Igor's: run i + N is
+the back sweep of run i.
+"""
+from __future__ import annotations
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from matplotlib import colors as mcolors
+
+from .constants import DEFAULT_LABELS, DEFAULT_SCALES
+from .plotting import _label_for, _scale_for
+
+
+def add_vbias(scan, v1: str = "VBias", v2: str = "VBias2", name: str = "VBiasFull",
+              offset: bool = False):
+    """Full bias across the sample for symmetric biasing: VBiasFull = VBias - VBias2 (Vbias_many).
+
+    If v2 isn't in the scan, VBiasFull = VBias. offset=True also adds 'Voffset' = (V1+V2)/2,
+    the common-mode voltage.
+    """
+    scan[name] = scan[v1] - scan[v2] if v2 in scan.columns else scan[v1]
+    if offset and v2 in scan.columns:
+        scan["Voffset"] = (scan[v1] + scan[v2]) / 2
+    return scan
+
+
+def add_dIdV(scan, I: str = "IBias", V: str = "VBiasFull", name: str = "dIdV",
+             smooth: int = 1):
+    """Numerical dI/dV within each run (np.gradient along the sweep), in S.
+
+    smooth > 1 first takes a centered running mean of I over `smooth` points.
+    """
+    def per_run(g):
+        i = g[I].to_numpy(float)
+        if smooth > 1:
+            i = pd.Series(i).rolling(smooth, center=True, min_periods=1).mean().to_numpy()
+        v = g[V].to_numpy(float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return pd.Series(np.gradient(i, v), index=g.index)
+    scan[name] = scan.groupby("run_id", group_keys=False)[[I, V]].apply(per_run)
+    return scan
+
+
+def _partners(scan, hysteresis, match_on):
+    """{back_run_id: forward_run_id}: which forward sweep each back sweep belongs to."""
+    first = scan.groupby("run_id").first()
+    dirs = scan.groupby("run_id")["direction"].agg(lambda d: d.mode().iloc[0]) \
+        if "direction" in scan.columns else pd.Series(1, index=first.index)
+    fwd, back = dirs.index[dirs > 0], dirs.index[dirs < 0]
+    if hysteresis:
+        return {r: r - hysteresis for r in first.index if r - hysteresis in first.index}
+    cols = [c for c in match_on if c in first.columns]
+    if not cols or not len(fwd):
+        return {}
+    out = {}
+    for r in back:
+        d = np.zeros(len(fwd))
+        for c in cols:
+            span = np.ptp(first[c]) or 1.0
+            d += np.abs(first.loc[fwd, c].to_numpy() - first.at[r, c]) / span
+        k = int(np.argmin(d))
+        if d[k] < 1e-6 * len(cols) + 1e-3:          # same setpoints (to rounding)
+            out[r] = fwd[k]
+    return out
+
+
+def plot_iv(scan, x: str = "VBiasFull", y: str = "IBias", *, color_by: str | None = "n",
+            offset: float = 0.0, skip: int = 1, runs=None, hysteresis: int | None = None,
+            back: bool = True, cmap="coolwarm", xscale=None, yscale=None, xlabel=None,
+            ylabel=None, zlabel=None, zscale=None, subtract_avg: bool = False, logy=False,
+            ax=None, figsize=(5.5, 4.5), lw=1.5, colorbar=True):
+    """Waterfall of I–V curves, one line per run, colored by `color_by` (waterfall_plot).
+
+    Forward sweeps are solid; each back sweep is dashed in its forward partner's color and
+    offset (Igor's hysterisis=). Partners are found by matching the gate voltages; pass
+    hysteresis=N to pair run i with run i+N instead. back=False hides the back sweeps.
+
+    offset: total spread (in y's own units, e.g. A) — line k is shifted by
+            offset * (z_k - zmin) / (zmax - zmin), as in Igor.
+    skip:   plot every skip-th forward run (and its partner).
+    color_by: a column that is constant per run (n, D, Vbg, Bz, ...), or None/"run_id" for file number.
+    subtract_avg: subtract each curve's mean first (Igor subtractavg="True").
+    logy:   plot |y| on a log axis (useful when the current spans decades).
+    Axes default to mV and nA.
+    """
+    df = scan if runs is None else scan[scan["run_id"].isin(list(runs))]
+    color_by = color_by or "run_id"
+    if color_by not in df.columns:
+        color_by = "run_id"
+    partner = _partners(df, hysteresis, ("Vtg", "Vbg", "Vttg", "Vgg", "Bz", "By"))
+    all_ids = sorted(df["run_id"].unique())
+    fwd_ids = [r for r in all_ids if r not in partner][::max(1, int(skip))]
+    back_of = {}
+    for b, f in partner.items():
+        back_of.setdefault(f, []).append(b)
+
+    zval = df.groupby("run_id")[color_by].mean()
+    zs = _scale_for(color_by, zscale) if color_by != "run_id" else 1.0
+    zf = np.array([zval[r] for r in fwd_ids], float) * zs
+    zmin, zmax = (np.nanmin(zf), np.nanmax(zf)) if len(zf) else (0, 1)
+    norm = mcolors.Normalize(zmin, zmax if zmax > zmin else zmin + 1)
+    cm = plt.get_cmap(cmap)
+
+    sx = _scale_for(x, xscale)
+    sy = _scale_for(y, yscale)
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize, constrained_layout=True)
+
+    def draw(rid, z, ls):
+        g = df[df["run_id"] == rid]
+        yy = g[y].to_numpy(float)
+        if subtract_avg:
+            yy = yy - np.nanmean(yy)
+        frac = (z - zmin) / (zmax - zmin) if zmax > zmin else 0.0
+        yy = yy + offset * frac
+        if logy:
+            yy = np.abs(yy)
+        ax.plot(g[x] * sx, yy * sy, color=cm(norm(z)), lw=lw, ls=ls)
+
+    for rid, z in zip(fwd_ids, zf):
+        draw(rid, z, "-")
+        if back:
+            for b in back_of.get(rid, []):
+                draw(b, z, (0, (4, 2)))
+    if logy:
+        ax.set_yscale("log")
+    ax.set_xlabel(_label_for(x, xlabel))
+    ax.set_ylabel(_label_for(y, ylabel))
+    if colorbar and len(zf):
+        sm = plt.cm.ScalarMappable(norm=norm, cmap=cm)
+        ax.figure.colorbar(sm, ax=ax, label=zlabel or _label_for(color_by, None))
+    ax._dbplot_partners = partner               # for checking the pairing
+    return ax

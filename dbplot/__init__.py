@@ -19,5 +19,7 @@ from .plotting import (imageplot, imagescale, plot, plot_runs, scatter_image, pl
                        panels, set_fig_width,
                        load_igor_colortable)
 from .workflow import plot_scan
+from .dat import load_dat, list_dat, conc_dat
+from .iv import add_vbias, add_dIdV, plot_iv
 
 __version__ = "0.1.0"

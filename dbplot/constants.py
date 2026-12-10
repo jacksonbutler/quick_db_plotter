@@ -24,7 +24,15 @@ nbilayerLabel = r"$n_\mathrm{bilayer}$ ($10^{12}$ cm$^{-2}$)"
 DbilayerLabel = r"$D_\mathrm{bilayer}$ (V/nm)"
 VttgLabel = r"$V_\mathrm{TTG}$ (V)"
 
+VbiasLabel = r"$V_\mathrm{Bias}$ (mV)"
+IbiasLabel = r"$I$ (nA)"
+dIdVLabel = r"$dI/dV$ ($\mu$S)"
+
 # default axis/color scaling used by the plotting helpers, keyed by column name
-DEFAULT_SCALES = {"n": 1e-16, "D": 1e-9, "nbilayer": 1e-16, "Dbilayer": 1e-9}
+DEFAULT_SCALES = {"n": 1e-16, "D": 1e-9, "nbilayer": 1e-16, "Dbilayer": 1e-9,
+                  "VBiasFull": 1e3, "VBias": 1e3, "VBias2": 1e3,
+                  "IBias": 1e9, "IBias2": 1e9, "dIdV": 1e6}
 DEFAULT_LABELS = {"n": nlabel, "D": Dlabel, "nbilayer": nbilayerLabel,
-                  "Dbilayer": DbilayerLabel, "Vttg": VttgLabel}
+                  "Dbilayer": DbilayerLabel, "Vttg": VttgLabel,
+                  "VBiasFull": VbiasLabel, "VBias": VbiasLabel, "IBias": IbiasLabel,
+                  "dIdV": dIdVLabel}

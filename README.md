@@ -55,6 +55,29 @@ res = dp.plot_scan(db, "devices/s24_D1.yaml", 1, 151, maps=["R", "I_x"], directi
 res.maps["R_down"], res.scan
 ```
 
+### I–V curves (`.dat` files from the Upload folder)
+
+The IV sweeps come as one tab-separated `.dat` per sweep (`4816_scan32_IV_7mK.dat`). The leading
+number is the file number and is used as `run_id`, so the rest works as for `.db` scans.
+
+```python
+folder = "~/MIT Dropbox/Jackson Butler/Upload"
+dp.list_dat(folder)                                          # file numbers, tags, points
+scan = dp.conc_dat(folder, 4816, 4835, pattern="*_IV_*.dat") # forward 4816-25, back 4826-35
+dp.add_vbias(scan)                       # VBiasFull = VBias - VBias2 (symmetric bias)
+dp.add_nD(scan, dev)                     # n, D from Vtg/Vbg, to color the curves
+dp.plot_iv(scan, color_by="n")           # waterfall; back sweeps dashed in the partner's color
+dp.plot_iv(scan, color_by="n", logy=True)          # |I| on a log axis
+dp.plot_iv(scan, color_by="n", offset=1e-9)        # Igor offset=, in A
+dp.add_dIdV(scan, smooth=5); dp.plot_iv(scan, "VBiasFull", "dIdV")
+I_map = dp.bin_scan(scan, "VBiasFull", "n", "IBias", 1001, 10, where="direction == 1")
+dp.imageplot(I_map, zscale=1e9, zlabel=dp.IbiasLabel)
+```
+
+The header names are shortened (`V_{BG}` → `Vbg`, `V_{Bias2}` → `VBias2`, `*B_Z` → `Bz`, `V_{GG}` → `Vgg`; see
+`dp.dat.DAT_NAMES`). Back sweeps are paired with the forward sweep at the same gate voltages. If the pairing
+comes out wrong, pass `hysteresis=10` to `plot_iv` to pair run i with run i+10, the same as Igor's `hysterisis=`.
+
 ### Command line
 
 ```bash
@@ -89,6 +112,8 @@ The first command lists the runs. The second bins R on an n–D map.
 | `plot(x, y, ...)`                                     | `dp.plot(x, y, ...)`                                    |
 | `colormapTraceColor` / waterfall                      | `dp.plot_runs(scan, "n", "R", color_by="D", offset=...)` |
 | `ScatterPlotImage`                                    | `dp.scatter_image(scan, "n", "D", "R")`                 |
+| `Vbias_many` / `VBiasFull = VBias - VBias2`           | `dp.add_vbias(scan)`                                    |
+| `waterfall_plot(.., "VBiasFull", "IBias", "n", hysterisis=10)` | `dp.plot_iv(scan, color_by="n")`              |
 | `symmetrize_scanA_B()`                                | `sym, anti = dp.symmetrize(mapA, mapB)`                 |
 | `cut_n` / `cut_D` (Transport_Linecuts)                | `map.cut_y(D0)` → R vs n, `map.cut_x(n0)` → R vs D      |
 | `bin_average_1D`                                      | `dp.bin_average_1D(x, y, npts)`                         |
