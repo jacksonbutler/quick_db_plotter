@@ -1,0 +1,24 @@
+# MU1 — gate parameters from nd_to_gates.m (Upload folder), the conversion the n-D sweeps
+# were programmed with. Units match the Igor code: C/e in m^-2 V^-1, n in m^-2, D in V/m.
+#
+#   nd_to_gates.m:  Vbg = (ec*n - 2*D*e0) / (2*Cbg*ec),  Vtg = (ec*n + 2*D*e0) / (2*Ctg*ec)
+#   i.e.            n = Ctg*Vtg + Cbg*Vbg,  D = ec*(Ctg*Vtg - Cbg*Vbg)/(2*e0)   (Dpolarity = +1)
+#
+# hBN thickness t (nm) -> effective d = t*4/3.3*1.25 nm, eps = 4.
+
+# constants as in nd_to_gates.m, so n and D land exactly on the programmed grid
+ec: 1.6e-19
+e0: 8.85e-12
+
+Ctg: 4*e0/(ec * 26.4*4/3.3*1.25*1e-9)     # top gate,    26.4 nm hBN  -> 40.00 nm effective
+Cbg: 4*e0/(ec * 18.35*4/3.3*1.25*1e-9)    # bottom gate, 18.35 nm hBN -> 27.80 nm effective
+noff: 0.0
+doff: 0.0
+Dpolarity: -1
+
+# R = V * Vgain / (I * Igain).  x1000 voltage preamp -> Vgain = 1e-3.
+# The bias current (0.2 nA for the nD_scan5 files) is set in the notebook.
+Vgain: 1.0e-3
+Igain: 1.0
+
+round_gates: false    # gates are read back at the programmed setpoints; no rounding needed

@@ -90,6 +90,21 @@ The header names are shortened (`V_{BG}` → `Vbg`, `V_{Bias2}` → `VBias2`, `*
 `dp.dat.DAT_NAMES`). Back sweeps are paired with the forward sweep at the same gate voltages. If the pairing
 comes out wrong, pass `hysteresis=10` to `plot_iv` to pair run i with run i+10, the same as Igor's `hysterisis=`.
 
+### Reading values off a map
+
+With `%matplotlib widget`, every `imageplot` shows n, D and the value under the cursor below the figure.
+To pin points instead, call `click_readout` on the figure:
+
+```python
+fig, axs = dp.panels(2)
+dp.imageplot(Rxx_map, ax=axs[0]); dp.imageplot(Rxy_map, ax=axs[1])
+picks = dp.click_readout(fig)     # left-click: mark the bin, show n, D, value; right-click: clear
+picks                             # every clicked point: {'x': n, 'y': D, '<panel title>': value, ...}
+```
+
+A click marks the same (n, D) on every map in the figure, each with its own value (`linked=False` marks only
+the clicked map). Clicks are ignored while the toolbar's zoom or pan tool is on.
+
 ### Command line
 
 ```bash

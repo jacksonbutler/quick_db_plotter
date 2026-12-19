@@ -181,9 +181,80 @@ def _add_cursor_readout(ax, im, x, y, z, xlabel, ylabel, zlabel):
         val_s = "empty bin" if not np.isfinite(val) else f"{val:.5g} {zu}".strip()
         return f"{xn} = {xd:.4g} {xu}   {yn} = {yd:.4g} {yu}   {zn} = {val_s}"
 
+    def lookup(xd, yd):
+        """Bin center (plotted units), its value, and the readout line for a point (or None)."""
+        if not (min(x[0], x[-1]) <= xd <= max(x[0], x[-1]) and
+                min(y[0], y[-1]) <= yd <= max(y[0], y[-1])):
+            return None
+        i, j = nearest(x, xd), nearest(y, yd)
+        return x[i], y[j], z[i, j], fmt(x[i], y[j])
+
     ax.format_coord = fmt
     im.get_cursor_data = lambda event: None      # don't append matplotlib's own [value]
     ax._dbplot_readout = fmt                     # handy for testing: ax._dbplot_readout(x, y)
+    ax._dbplot_lookup = lookup                   # used by click_readout()
+    ax._dbplot_units = (xn, xu, yn, yu, zn, zu)
+
+
+def click_readout(fig=None, *, linked=True, color="k"):
+    """Click a map to read off (x, y) and the plotted value; right-click clears.
+
+    Works on every imageplot in `fig` (default: the current figure). A click marks the bin
+    under the cursor with a '+' and writes 'n = ..  D = ..  R = ..' in the panel's corner.
+    linked=True also marks the same (x, y) on every other map in the figure, with that map's
+    own value (e.g. click an Rxx map, read Rxy at the same point). Clicks made while the
+    toolbar's zoom/pan tool is on are ignored.
+
+    Needs an interactive backend (`%matplotlib widget` in a notebook). Returns a list that
+    collects every clicked point as {'x': .., 'y': .., '<panel title>': value, ...}.
+
+        fig = plot_symmetrized("V_xy"); picks = dp.click_readout(fig)
+    """
+    fig = fig or plt.gcf()
+    maps = [a for a in fig.axes if hasattr(a, "_dbplot_lookup")]
+    picks, artists = [], []
+
+    def clear():
+        for a in artists:
+            a.remove()
+        artists.clear()
+
+    def mark(ax, xd, yd):
+        hit = ax._dbplot_lookup(xd, yd)
+        if hit is None:
+            return None
+        xc, yc, val, _ = hit
+        xn, xu, yn, yu, zn, zu = ax._dbplot_units
+        val_s = "empty bin" if not np.isfinite(val) else f"{val:.4g} {zu}".strip()
+        artists.append(ax.plot(xc, yc, "+", color=color, ms=12, mew=1.5)[0])
+        artists.append(ax.text(0.02, 0.98, f"{xn} = {xc:.4g} {xu}\n{yn} = {yc:.4g} {yu}\n{zn} = {val_s}",
+                               transform=ax.transAxes, va="top", ha="left", fontsize=8,
+                               bbox=dict(boxstyle="round", fc="white", ec="0.5", alpha=0.85)))
+        return xc, yc, val
+
+    def on_click(event):
+        tb = getattr(fig.canvas, "toolbar", None)
+        if tb is not None and getattr(tb, "mode", ""):
+            return                                  # zooming / panning
+        if event.button == 3:                       # right-click: clear
+            clear(); fig.canvas.draw_idle(); return
+        if event.button != 1 or event.inaxes not in maps or event.xdata is None:
+            return
+        clear()
+        targets = maps if linked else [event.inaxes]
+        point = {}
+        for ax in targets:
+            got = mark(ax, event.xdata, event.ydata)
+            if got is None:
+                continue
+            if ax is event.inaxes:
+                point["x"], point["y"] = float(got[0]), float(got[1])
+            point[_plain(ax.get_title()) or f"axes{maps.index(ax)}"] = float(got[2])
+        picks.append(point)
+        fig.canvas.draw_idle()
+
+    fig._dbplot_click_cid = fig.canvas.mpl_connect("button_press_event", on_click)
+    return picks
 
 
 def imagescale(ax, vmin, vmax, log=None):
