@@ -4,9 +4,6 @@
 *.db-wal
 *.db-shm
 
-# personal notebooks with real file paths / outputs
-work/
-
 # python / jupyter
 __pycache__/
 *.py[cod]
