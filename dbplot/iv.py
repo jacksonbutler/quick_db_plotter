@@ -68,7 +68,8 @@ def _partners(scan, hysteresis, match_on):
         if "direction" in scan.columns else pd.Series(1, index=first.index)
     fwd, back = dirs.index[dirs > 0], dirs.index[dirs < 0]
     if hysteresis:
-        return {r: r - hysteresis for r in first.index if r - hysteresis in first.index}
+        pool = back if len(back) else first.index
+        return {r: r - hysteresis for r in pool if r - hysteresis in first.index}
     cols = [c for c in match_on if c in first.columns]
     if not cols or not len(fwd):
         return {}
@@ -78,9 +79,13 @@ def _partners(scan, hysteresis, match_on):
         for c in cols:
             span = np.ptp(first[c]) or 1.0
             d += np.abs(first.loc[fwd, c].to_numpy() - first.at[r, c]) / span
-        k = int(np.argmin(d))
-        if d[k] < 1e-6 * len(cols) + 1e-3:          # same setpoints (to rounding)
-            out[r] = fwd[k]
+        tol = 1e-6 * len(cols) + 1e-3
+        matches = np.where(d < tol)[0]
+        if len(matches):
+            # break ties (e.g. speed test at fixed gates) by nearest preceding forward run
+            best = min(matches, key=lambda i: (d[i] > d[matches].min() + 1e-9,
+                                               fwd[i] > r, abs(fwd[i] - r)))
+            out[r] = fwd[best]
     return out
 
 
@@ -112,9 +117,9 @@ def _iv_runs(scan, color_by, skip, runs, hysteresis, cmap, zscale):
 
 def plot_iv(scan, x: str = "VBiasFull", y: str = "IBias", *, color_by: str | None = "n",
             offset: float = 0.0, skip: int = 1, runs=None, hysteresis: int | None = None,
-            back: bool = True, cmap=BLUEBLACKRED, xscale=None, yscale=None, xlabel=None,
-            ylabel=None, zlabel=None, zscale=None, subtract_avg: bool = False, logy=False,
-            ax=None, figsize=(5.5, 4.5), lw=1.5, colorbar=True):
+            back: bool = True, arrows: bool = True, cmap=BLUEBLACKRED, xscale=None, yscale=None,
+            xlabel=None, ylabel=None, zlabel=None, zscale=None, subtract_avg: bool = False,
+            logy=False, ax=None, figsize=(5.5, 4.5), lw=1.5, colorbar=True):
     """Waterfall of I–V curves, one line per run, colored by `color_by` (waterfall_plot).
 
     Forward sweeps are solid; each back sweep is dashed in its forward partner's color and
@@ -138,6 +143,10 @@ def plot_iv(scan, x: str = "VBiasFull", y: str = "IBias", *, color_by: str | Non
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize, constrained_layout=True)
 
+    n_per_run = df.groupby("run_id")["n"].mean() * _scale_for("n", None) if "n" in df.columns else None
+    D_per_run = df.groupby("run_id")["D"].mean() * _scale_for("D", None) if "D" in df.columns else None
+    plotted = []
+
     def draw(rid, z, ls):
         g = df[df["run_id"] == rid]
         yy = g[y].to_numpy(float)
@@ -147,13 +156,33 @@ def plot_iv(scan, x: str = "VBiasFull", y: str = "IBias", *, color_by: str | Non
         yy = yy + offset * frac
         if logy:
             yy = np.abs(yy)
-        ax.plot(g[x] * sx, yy * sy, color=cm(norm(z)), lw=lw, ls=ls)
+        (line,) = ax.plot(g[x] * sx, yy * sy, color=cm(norm(z)), lw=lw, ls=ls, picker=5)
+        line._dbplot_iv = (
+            rid,
+            float(n_per_run[rid]) if n_per_run is not None else None,
+            float(D_per_run[rid]) if D_per_run is not None else None,
+            z,
+            "up" if ls == "-" else "down",
+        )
+        plotted.append(line)
 
+    has_back = False
     for rid, z in zip(fwd_ids, zf):
         draw(rid, z, "-")
         if back:
             for b in back_of.get(rid, []):
                 draw(b, z, (0, (4, 2)))
+                has_back = True
+    if arrows and len(fwd_ids):
+        kw_arr = dict(xycoords="axes fraction", textcoords="axes fraction")
+        ax.annotate("", xy=(0.76, 0.92), xytext=(0.56, 0.92),
+                    arrowprops=dict(arrowstyle="-|>", color="k", lw=2.0, mutation_scale=14),
+                    **kw_arr)
+        if has_back:
+            ax.annotate("", xy=(0.24, 0.92), xytext=(0.44, 0.92),
+                        arrowprops=dict(arrowstyle="-|>", color="k", lw=2.0, ls=(0, (4, 2)),
+                                        mutation_scale=14),
+                        **kw_arr)
     if logy:
         ax.set_yscale("log")
     ax.set_xlabel(_label_for(x, xlabel))
@@ -162,6 +191,56 @@ def plot_iv(scan, x: str = "VBiasFull", y: str = "IBias", *, color_by: str | Non
         sm = plt.cm.ScalarMappable(norm=norm, cmap=cm)
         ax.figure.colorbar(sm, ax=ax, label=zlabel or _label_for(color_by, None))
     ax._dbplot_partners = partner               # for checking the pairing
+
+    # click any curve to inspect its density / D / run_id
+    callout = [None]
+    picked_line = [None]
+
+    def on_pick(event):
+        tb = getattr(ax.figure.canvas, "toolbar", None)
+        if tb is not None and getattr(tb, "mode", ""):
+            return
+        line = event.artist
+        info = getattr(line, "_dbplot_iv", None)
+        if info is None or line not in plotted:
+            return
+
+        # clicking the highlighted curve again clears the highlight and label
+        if picked_line[0] is line:
+            line.set_linewidth(lw)
+            picked_line[0] = None
+            if callout[0] is not None:
+                callout[0].remove()
+                callout[0] = None
+            ax.figure.canvas.draw_idle()
+            return
+
+        rid, n_val, D_val, z_val, sdir = info
+        parts = [f"run {rid} ({sdir})"]
+        if n_val is not None:
+            parts.append(f"n = {n_val:.3g} ×10¹² cm⁻²")
+        if D_val is not None:
+            parts.append(f"D = {D_val:.3g} V/nm")
+        if color_by not in ("n", "D", "run_id"):
+            parts.append(f"{color_by} = {z_val:.3g}")
+        txt = "\n".join(parts)
+
+        if picked_line[0] is not None:
+            picked_line[0].set_linewidth(lw)
+        line.set_linewidth(lw + 1.5)
+        picked_line[0] = line
+
+        if callout[0] is not None:
+            callout[0].remove()
+        me = event.mouseevent
+        callout[0] = ax.annotate(
+            txt, xy=(me.xdata, me.ydata), xytext=(8, 8), textcoords="offset points",
+            fontsize=8, color="k", zorder=10,
+            bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="0.4", alpha=0.92),
+        )
+        ax.figure.canvas.draw_idle()
+
+    ax._dbplot_pick_cid = ax.figure.canvas.mpl_connect("pick_event", on_pick)
     return ax
 
 
