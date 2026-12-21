@@ -1,0 +1,29 @@
+# physical constants (same as initialize.ipf); used in the D formulas and usable in formulas below
+ec: 1.602e-19         # electron charge (C)
+e0: 8.854e-12         # vacuum permittivity (F/m)
+
+Ctg: 4*e0/(46.182*1E-9 *ec)       # BLG gate
+Cbg: 4*e0/(36.364 *1E-9 *ec)       # BG gate
+noff: 0.0
+doff: 0.0
+Dpolarity: -1
+
+# R = V_x * Vgain / (I_x * Igain).  Igor s24 used R_many(..., Vgain = 1E-3) (x1000 preamp).
+Vgain: 1.0e-3
+Igain: 1.0
+
+round_gates: false     # gate_res() like n_many/D_many ...
+round_above: 2.0      # ... but only where |V| >= 2 V (below that the source meter needs no rounding)
+round_res: 5.0e-4     # 500 uV
+gate_scheme: ""       # "" or "Contacts" (gates.ipf Vtgeff/Vbgeff)
+
+# short name -> QCoDeS column in the .db
+names:
+  Vtg: keithley1_TG_volt
+  Vbg: keithley2_BG_volt
+  V_x: Vxx_X
+  V_y: Vxx_Y
+  I_x: Ix_X
+  I_y: Ix_Y
+  Itg: keithley1_TG_curr
+  Ibg: keithley2_BG_curr
